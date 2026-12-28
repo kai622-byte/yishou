@@ -1,0 +1,6 @@
+node_modules/
+.DS_Store
+.env
+.env.*
+.compound-engineering/config.local.yaml
+.context/compound-engineering/
