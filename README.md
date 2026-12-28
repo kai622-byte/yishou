@@ -15,19 +15,37 @@
 
 ## 先看演示
 
-不用登录，用的是假的 Spotify，歌只有二三十秒：<https://kai622-byte.github.io/yishou/?demo>
+<https://kai622-byte.github.io/yishou/?demo>
 
-家长面板里有“快进到快放完”，不用干等。想在电脑上本地跑：`npm run serve`，然后打开 `http://127.0.0.1:5173/?demo`。
+不用登录。演示接的是假的 Spotify，**没有声音**，只看画面和规则。歌只有二三十秒，家长面板里有“快进到快放完”，不用干等。想在电脑上本地跑：`npm run serve`，然后打开 `http://127.0.0.1:5173/?demo`。
 
 ## 用真的 Spotify
 
-网页放在 GitHub Pages 上：<https://kai622-byte.github.io/yishou/>。另外需要放歌的那个 Spotify 账号是 Premium。
+网页放在 GitHub Pages 上：<https://kai622-byte.github.io/yishou/>。页面上每一步都有说明，照着做就行：
 
-1. **Spotify 后台建 app**：用放歌的那个账号登录 <https://developer.spotify.com/dashboard>，Create app，API 选 Web API。Redirect URI 填 `https://kai622-byte.github.io/yishou/`，要一字不差（包括结尾的 `/`）。把 Client ID 填进 `js/config.js`，或者到手机上再粘贴。
-   - 如果建 app 的账号和放歌的账号不是同一个：在 app 的 User Management 里加上放歌账号的邮箱，而且建 app 的账号也得是 Premium。
-2. **在 Spotify 里准备两个歌单**：一个放小孩的歌，一个放唐诗（可以没有）。
-3. **iPhone 上**：用 Safari 打开上面的网址 → 连接 Spotify → 按提示“添加到主屏幕” → 从主屏幕打开，选歌单。
-4. **设好引导式访问**（只做一次）：设置 → 无障碍 → 引导式访问，打开并设密码。
+1. **Spotify 升级成 Premium。** 免费版不能遥控播放，建 app 的账号也必须是 Premium。
+2. **在 Spotify 后台建一个 app**（只做一次）：用放歌的那个账号登录 <https://developer.spotify.com/dashboard>，点 Create app。App name 和 App description 随便填；Redirect URI 填 `https://kai622-byte.github.io/yishou/`，要一字不差（包括结尾的 `/`）；勾上同意条款，Save。然后复制 Client ID。
+3. **在 iPhone 的 Safari 里**打开上面的网址，粘贴 Client ID，连接 Spotify，按提示“添加到主屏幕”，再从主屏幕打开，选歌单。歌单要先在 Spotify 里建好：一个放小孩的歌，一个放唐诗（可以没有）。
+4. **设好引导式访问**（只做一次）：设置 → 无障碍（旧系统叫“辅助功能”）→ 引导式访问，打开并设密码。
+
+### 替家人准备好
+
+第 2 步是英文后台，可以替对方做完，再发给对方一个带 Client ID 的链接：
+
+```
+https://kai622-byte.github.io/yishou/?client_id=这里换成ClientID
+```
+
+对方打开后只有一个“连接 Spotify”按钮。两种做法：
+
+- 用对方的账号登录后台建 app。只需要对方一个人是 Premium。
+- 用自己的账号建 app。自己的账号也得是 Premium，还要在 app 的 User Management 里加上对方的姓名和 Spotify 邮箱（最多 5 人，邮箱要和 Spotify 账号的一字不差）。
+
+链接要在 **Safari** 里打开。微信之类 app 自带的浏览器没有“添加到主屏幕”，页面会提示换到 Safari。
+
+Client ID 不是密码（登录用的是 PKCE，没有 Client Secret），放在链接里或者写进 `js/config.js` 都可以。
+
+### 其他
 
 想先在电脑上试：Redirect URI 再登记一个 `http://127.0.0.1:5173/`，`npm run serve` 后在浏览器里打开它，电脑上的 Spotify 就是播放设备。
 
@@ -38,6 +56,13 @@
 1. 打开 Spotify 随便放一首歌，让它醒着。
 2. 打开“一首一首”，点“开始”。
 3. 连按三下侧边按钮，开启引导式访问。结束时再连按三下，输密码。
+
+## 听不到声音？
+
+- 演示模式本来就没有声音。
+- 声音是从 Spotify 出来的，不是从这个页面。点“开始”后屏幕上方会显示“声音在××上”，家长面板里也看得到。
+- 账号下不止一台设备开着 Spotify（手机、电脑、音箱）时，第一次会问用哪一台，以后只用那一台。它不在线时会提示去把它叫醒，不会悄悄换到别的设备上放。要换设备：家长首页的“播放设备 → 换”。
+- 设备对了还是没声音：看那台设备的音量，是不是连着蓝牙耳机或音箱。
 
 ## 已知的限制
 

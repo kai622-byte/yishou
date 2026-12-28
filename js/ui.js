@@ -51,7 +51,14 @@ const PROBLEMS = {
     title: '找不到正在运行的 Spotify',
     body: 'Spotify 在后台停久了会睡着，遥控不到。先退出引导式访问（连按三下侧边按钮），打开 Spotify 随便放一首歌，再回到这里。',
   },
-  'choose-device': { title: '在哪台设备上播放？', body: '找到了不止一台。选一台，以后会记住。' },
+  'choose-device': {
+    title: '声音从哪台设备出来？',
+    body: '选一台，以后都用它。要用的那台不在里面？先打开它上面的 Spotify 随便放一首歌，再点“再找一次”。',
+  },
+  'device-missing': {
+    title: (p) => `找不到“${p.deviceName || '上次那台设备'}”上的 Spotify`,
+    body: 'Spotify 在后台停久了会睡着，遥控不到。打开它随便放一首歌，再点“再试一次”。',
+  },
   premium: { title: '需要 Spotify Premium', body: '遥控播放只对 Premium 账号开放。' },
   'not-registered': {
     title: '这个 Spotify 账号不在白名单里',
@@ -66,34 +73,84 @@ const PROBLEMS = {
   other: { title: '出了点问题', body: '' },
 };
 
+const DEVICE_KINDS = {
+  computer: '电脑',
+  smartphone: '手机',
+  tablet: '平板',
+  speaker: '音箱',
+  tv: '电视',
+  avr: '功放',
+  stb: '机顶盒',
+  audiodongle: '音频棒',
+  gameconsole: '游戏机',
+  castvideo: '投屏设备',
+  castaudio: '投放音箱',
+  automobile: '车机',
+};
+
+export function deviceLabel(d) {
+  const kind = DEVICE_KINDS[String(d.type || '').toLowerCase()] || '设备';
+  return `${d.name || '没有名字'}（${kind}）${d.is_active ? ' · 正在用' : ''}`;
+}
+
+function problemCopy(problem) {
+  const copy = PROBLEMS[problem.kind] || PROBLEMS.other;
+  return {
+    title: typeof copy.title === 'function' ? copy.title(problem) : copy.title,
+    body: [copy.body, problem.detail].filter(Boolean).join(' '),
+  };
+}
+
 export function problemBox(problem, actions) {
   if (!problem) return null;
-  const copy = PROBLEMS[problem.kind] || PROBLEMS.other;
+  const copy = problemCopy(problem);
+  const openSpotify = () => h('a', { class: 'btn', href: 'spotify:', text: '打开 Spotify' });
+  const deviceButtons = (prefix) =>
+    (problem.devices || []).map((d) => h('button', { class: 'btn', type: 'button', onclick: () => actions.chooseDevice(d), text: prefix + deviceLabel(d) }));
   const buttons = [];
+  const more = [];
   if (problem.kind === 'choose-device') {
-    for (const d of problem.devices || []) {
-      buttons.push(h('button', { class: 'btn', type: 'button', onclick: () => actions.chooseDevice(d), text: `${d.name}（${d.type || '设备'}）` }));
-    }
+    buttons.push(...deviceButtons(''), openSpotify(), h('button', { class: 'btn', type: 'button', onclick: actions.retry, text: '再找一次' }));
+  } else if (problem.kind === 'device-missing') {
+    buttons.push(openSpotify(), h('button', { class: 'btn primary', type: 'button', onclick: actions.retry, text: '再试一次' }));
+    // 别的设备在线也不自动换过去：声音从哪里出来，得家长说了算
+    if ((problem.devices || []).length) more.push(h('p', { class: 'muted small', text: '或者换一台设备出声：' }), h('div', { class: 'row' }, deviceButtons('改用 ')));
   } else if (problem.kind === 'relogin') {
     buttons.push(h('button', { class: 'btn primary', type: 'button', onclick: actions.relogin, text: '重新连接' }));
   } else {
-    if (problem.kind === 'no-device') buttons.push(h('a', { class: 'btn', href: 'spotify:', text: '打开 Spotify' }));
+    if (problem.kind === 'no-device') buttons.push(openSpotify());
     buttons.push(h('button', { class: 'btn primary', type: 'button', onclick: actions.retry, text: '再试一次' }));
   }
-  return h(
-    'div',
-    { class: 'card warn' },
-    h('strong', { text: copy.title }),
-    h('p', { text: [copy.body, problem.detail].filter(Boolean).join(' ') }),
-    h('div', { class: 'row' }, buttons),
-  );
+  return h('div', { class: 'card warn' }, h('strong', { text: copy.title }), h('p', { text: copy.body }), h('div', { class: 'row' }, buttons), more);
 }
 
 // —— 家长：连接 Spotify ——
 
 const ID_RE = /^[0-9a-f]{32}$/i;
 
-export function connectScreen({ clientId, redirect, notice, prepare, begin, demoHref }) {
+function copier(value, label) {
+  const b = h('button', {
+    class: 'btn small',
+    type: 'button',
+    text: label,
+    onclick: async () => {
+      try {
+        await navigator.clipboard.writeText(value);
+        b.textContent = '已复制';
+      } catch {
+        b.textContent = '长按上面的地址复制';
+      }
+    },
+  });
+  return b;
+}
+
+// 不在 Safari 里（比如从微信里点开）：这里装不到主屏幕，先请对方换到 Safari
+function notSafariCard(text, url) {
+  return h('div', { class: 'card warn' }, h('strong', { text: '先换到 Safari 里打开' }), h('p', { text }), h('code', { class: 'uri', text: url }), h('div', { class: 'row' }, copier(url, '复制网址')));
+}
+
+export function connectScreen({ clientId, simple, redirect, notice, notSafari, prepare, begin, demoHref }) {
   const input = h('input', {
     class: 'field',
     type: 'text',
@@ -128,53 +185,56 @@ export function connectScreen({ clientId, redirect, notice, prepare, begin, demo
   });
   refresh();
 
-  const copy = h('button', {
-    class: 'btn small',
-    type: 'button',
-    text: '复制',
-    onclick: async () => {
-      try {
-        await navigator.clipboard.writeText(redirect);
-        copy.textContent = '已复制';
-      } catch {
-        copy.textContent = '长按地址复制';
-      }
-    },
-  });
+  const out = (href, text) => h('a', { href, target: '_blank', rel: 'noopener', text });
+
+  // 照着做就行的版本：不假设对方知道什么是 Client ID
+  const steps = h(
+    'ol',
+    { class: 'steps' },
+    h('li', null, 'Spotify 得是 Premium 会员，免费版不能遥控播放。还不是的话，先去', out('https://www.spotify.com/premium/', '升级 Premium'), '。'),
+    h('li', null, '打开 ', out('https://developer.spotify.com/dashboard', 'developer.spotify.com/dashboard'), '，用同一个 Spotify 账号登录，点 ', h('b', { text: 'Create app' }), '。'),
+    h(
+      'li',
+      null,
+      'App name 和 App description 随便填，比如 yishou。',
+      h('b', { text: 'Redirect URI' }),
+      ' 那一格粘贴下面这个地址，一个字都不能差：',
+      h('code', { class: 'uri', text: redirect }),
+      copier(redirect, '复制这个地址'),
+      h('div', null, '然后勾上同意条款的方框，点 ', h('b', { text: 'Save' }), '。（如果有一项问用哪种 API，勾 Web API。）'),
+    ),
+    h('li', null, '保存后页面上会有 ', h('b', { text: 'Client ID' }), '，是一串 32 位的字母和数字（没看到就点 Settings）。复制它，回到这个页面，粘贴到下面：'),
+  );
+
+  const card = simple
+    ? h(
+        'section',
+        { class: 'card' },
+        h('h2', { text: '连接 Spotify' }),
+        h('p', { text: '点下面的按钮，用平时放歌的那个 Spotify 账号登录，然后点“同意”（Agree）。' }),
+        h('p', { class: 'muted small', text: '需要 Spotify Premium 会员，免费版不能遥控播放。' }),
+        btn,
+        hint,
+        h('details', { class: 'more' }, h('summary', { text: '换一个 Client ID' }), steps, input),
+      )
+    : h('section', { class: 'card' }, h('h2', { text: '连接 Spotify（只做一次）' }), steps, input, hint, btn);
 
   return page(
     brand('小孩点歌，听完这首才放下一首'),
+    notSafari &&
+      notSafariCard('你现在不是在 Safari 里（比如是从微信里点开的）。只有 Safari 能把这个页面“添加到主屏幕”。点右上角的 ··· 选“在 Safari 中打开”；或者复制下面的网址，到 Safari 里粘贴打开。', location.href),
     notice && h('div', { class: 'card warn' }, h('strong', { text: notice.title }), h('p', { text: notice.body })),
-    h(
-      'section',
-      { class: 'card' },
-      h('h2', { text: '连接 Spotify（只做一次）' }),
-      h(
-        'ol',
-        { class: 'steps' },
-        h(
-          'li',
-          null,
-          '用平时放歌的那个 Spotify 账号（要 Premium）登录 ',
-          h('a', { href: 'https://developer.spotify.com/dashboard', target: '_blank', rel: 'noopener', text: 'developer.spotify.com/dashboard' }),
-          '，点 Create app。',
-        ),
-        h('li', null, 'Redirect URI 一字不差地填：', h('code', { class: 'uri', text: redirect }), copy),
-        h('li', { text: 'API 勾选 Web API，保存。然后在 app 的 Settings 里复制 Client ID，填到下面。' }),
-      ),
-      input,
-      hint,
-      btn,
-    ),
-    h('p', { class: 'foot' }, h('a', { href: demoHref, text: '先看看演示（不用登录）' })),
+    card,
+    h('p', { class: 'foot' }, h('a', { href: demoHref, text: '先看看演示（不用登录，没有声音）' })),
   );
 }
 
 // —— 家长：在 iPhone 的 Safari 里登录好了，提示装到主屏幕 ——
 
-export function installScreen({ onUseHere }) {
+export function installScreen({ onUseHere, notSafari, url }) {
   return page(
     brand(),
+    notSafari && notSafariCard('Spotify 是连上了，但这里不是 Safari，没法“添加到主屏幕”。请在 Safari 里打开下面的网址，在那边再连接一次。', url),
     h(
       'section',
       { class: 'card ok' },
@@ -183,8 +243,8 @@ export function installScreen({ onUseHere }) {
       h(
         'ol',
         { class: 'steps' },
-        h('li', { text: '点 Safari 的“分享”按钮' }),
-        h('li', { text: '选“添加到主屏幕”' }),
+        h('li', { text: '点 Safari 的“分享”按钮（方框加一个向上的箭头；没看到就先点 ···）' }),
+        h('li', { text: '在弹出的菜单里往下找，选“添加到主屏幕”，再点“添加”' }),
         h('li', { text: '回到主屏幕，点开“一首一首”接着设置' }),
       ),
       h('p', { class: 'muted small', text: '登录信息会跟着带过去。装好以后就只用主屏幕上的那个图标。' }),
@@ -197,37 +257,51 @@ export function installScreen({ onUseHere }) {
 // —— 家长：选歌单 ——
 
 export function chooserScreen({ title, hint, load, toProblem, onPick, skipLabel, onSkip, onBack }) {
-  const list = h('div', { class: 'plist' }, h('p', { class: 'muted', text: '正在读取歌单…' }));
-  load()
-    .then((items) => {
-      if (!items.length) {
-        list.replaceChildren(h('p', { class: 'muted', text: '没有找到歌单。先在 Spotify 里建一个，再回来。' }));
-        return;
-      }
-      list.replaceChildren(
-        ...items.map((p) =>
+  const list = h('div', { class: 'plist' });
+  let round = 0;
+  // 刚在 Spotify 里建好歌单再回来时，点“重新读取”就行，不用重开页面
+  function refresh() {
+    const mine = ++round;
+    const current = () => mine === round; // 连点两次时，只认最后一次的结果
+    list.replaceChildren(h('p', { class: 'muted', text: '正在读取歌单…' }));
+    load()
+      .then((items) => current() && show(items))
+      .catch((e) => {
+        if (!current()) return;
+        const copy = problemCopy(toProblem(e));
+        list.replaceChildren(h('div', { class: 'card warn' }, h('strong', { text: copy.title }), h('p', { text: copy.body })));
+      });
+  }
+  function show(items) {
+    if (!items.length) {
+      list.replaceChildren(h('p', { class: 'muted', text: '没有找到歌单。先在 Spotify 里建一个，再点上面的“重新读取”。' }));
+      return;
+    }
+    list.replaceChildren(
+      ...items.map((p) =>
+        h(
+          'button',
+          { class: 'prow', type: 'button', onclick: () => onPick(p) },
+          p.img ? h('img', { class: 'prow-img', src: p.img, alt: '', loading: 'lazy' }) : h('span', { class: 'prow-img blank', text: '♪' }),
           h(
-            'button',
-            { class: 'prow', type: 'button', onclick: () => onPick(p) },
-            p.img ? h('img', { class: 'prow-img', src: p.img, alt: '', loading: 'lazy' }) : h('span', { class: 'prow-img blank', text: '♪' }),
-            h(
-              'span',
-              { class: 'prow-txt' },
-              h('strong', { text: p.name || '（没有名字）' }),
-              h('span', { class: 'muted small', text: [p.count != null ? `${p.count} 首` : '', p.owner].filter(Boolean).join(' · ') }),
-            ),
+            'span',
+            { class: 'prow-txt' },
+            h('strong', { text: p.name || '（没有名字）' }),
+            h('span', { class: 'muted small', text: [p.count != null ? `${p.count} 首` : '', p.owner].filter(Boolean).join(' · ') }),
           ),
         ),
-      );
-    })
-    .catch((e) => {
-      const problem = toProblem(e);
-      const copy = PROBLEMS[problem.kind] || PROBLEMS.other;
-      list.replaceChildren(h('div', { class: 'card warn' }, h('strong', { text: copy.title }), h('p', { text: [copy.body, problem.detail].filter(Boolean).join(' ') })));
-    });
+      ),
+    );
+  }
+  refresh();
 
   return page(
-    h('header', { class: 'bar' }, onBack && h('button', { class: 'link', type: 'button', onclick: onBack, text: '‹ 返回' })),
+    h(
+      'header',
+      { class: 'bar' },
+      onBack ? h('button', { class: 'link', type: 'button', onclick: onBack, text: '‹ 返回' }) : h('span'),
+      h('button', { class: 'link', type: 'button', onclick: refresh, text: '↻ 重新读取' }),
+    ),
     h('h2', { class: 'big', text: title }),
     hint && h('p', { class: 'muted', text: hint }),
     skipLabel && h('button', { class: 'btn', type: 'button', onclick: onSkip, text: skipLabel }),
@@ -245,7 +319,15 @@ export function homeScreen(p) {
   toggle.addEventListener('change', () => p.onTogglePoems(toggle.checked));
 
   return page(
-    brand(demo ? '演示模式：假的 Spotify，歌只有二三十秒' : '小孩点歌，听完这首才放下一首'),
+    brand(demo ? '演示模式：假的 Spotify，没有声音' : '小孩点歌，听完这首才放下一首'),
+    demo &&
+      h(
+        'section',
+        { class: 'card info' },
+        h('strong', { text: '🔇 演示没有声音' }),
+        h('p', { text: '这里接的是假的 Spotify，只演示画面和规则，歌也只有二三十秒。真的歌声来自手机上的 Spotify app，这个页面只是它的遥控器。' }),
+        h('div', { class: 'row' }, h('a', { class: 'btn', href: p.realHref, text: '连接真的 Spotify' })),
+      ),
     problemBox(problem, p.problemActions),
     h(
       'section',
@@ -268,7 +350,7 @@ export function homeScreen(p) {
           'div',
           { class: 'setting' },
           h('div', null, h('div', { class: 'label', text: '播放设备' }), h('strong', { text: cfg.deviceName || '开始时自动找' })),
-          cfg.deviceName && h('button', { class: 'btn small', type: 'button', onclick: p.onForgetDevice, text: '重选' }),
+          h('button', { class: 'btn small', type: 'button', onclick: p.onChooseDevice, text: cfg.deviceName ? '换' : '选' }),
         ),
     ),
     h('button', { class: 'btn primary wide big-btn', type: 'button', disabled: busy || !songCount, onclick: p.onStart, text: busy ? '正在开始…' : '▶ 开始' }),
@@ -282,6 +364,19 @@ export function homeScreen(p) {
         h('li', { text: '先打开 Spotify 随便放一首歌，让它醒着' }),
         h('li', { text: '回到这里点“开始”' }),
         h('li', { text: '连按三下侧边按钮，开启引导式访问，再把手机给小孩' }),
+      ),
+      h(
+        'details',
+        { class: 'more' },
+        h('summary', { text: '第一次用引导式访问？先这样打开它' }),
+        h(
+          'ol',
+          { class: 'steps' },
+          h('li', { text: '打开 iPhone 的“设置”，点“辅助功能”（新系统里叫“无障碍”，英文是 Accessibility）' }),
+          h('li', { text: '拉到最下面，点“引导式访问”（Guided Access），把开关打开' }),
+          h('li', { text: '点“密码设置”，设一个小孩不知道的密码' }),
+        ),
+        h('p', { class: 'muted small', text: '设好以后，在这个页面里连按三下侧边按钮（有 Home 键的 iPhone 是连按三下 Home 键），手机就锁在这一页了；第一次会多一步，要点右上角的“开始”。结束时再连按三下，输入密码。' }),
       ),
     ),
     !demo &&
@@ -323,10 +418,11 @@ function nextCopy(view) {
   }
 }
 
-export function kidScreen({ songs, onTap, onGear }) {
+export function kidScreen({ songs, onTap, onGear, demo }) {
   const img = h('img', { class: 'cover-img', alt: '', hidden: true });
   const badge = h('div', { class: 'badge', hidden: true });
-  const cover = h('div', { class: 'cover' }, h('div', { class: 'cover-blank', text: '♪' }), img, badge);
+  // 演示接的是假的 Spotify，不会出声；不写出来的话，看的人只会觉得坏了
+  const cover = h('div', { class: 'cover' }, h('div', { class: 'cover-blank', text: '♪' }), img, demo && h('div', { class: 'demo-tag', text: '🔇 演示 · 没有声音' }), badge);
   const name = h('div', { class: 'now-name' });
   const by = h('div', { class: 'now-by' });
   const road = h('div', { class: 'road' }, h('div', { class: 'road-fill' }), h('div', { class: 'road-home', text: '🏠' }), h('div', { class: 'road-walker', text: '🐌' }));
@@ -354,7 +450,8 @@ export function kidScreen({ songs, onTap, onGear }) {
 
   const help = h('button', { class: 'help', type: 'button', hidden: true, onclick: onGear, text: '🙋 请爸爸妈妈来看一下' });
   const gear = h('button', { class: 'gear', type: 'button', 'aria-label': '家长', onclick: onGear, text: '⚙︎' });
-  const el = h('main', { class: 'kid' }, gear, h('section', { class: 'now' }, cover, name, by, road), next, grid, help);
+  const toast = h('div', { class: 'toast', hidden: true });
+  const el = h('main', { class: 'kid' }, gear, toast, h('section', { class: 'now' }, cover, name, by, road), next, grid, help);
 
   const last = {};
   const set = (key, value, apply) => {
@@ -416,7 +513,18 @@ export function kidScreen({ songs, onTap, onGear }) {
     next.classList.add('nudge');
   }
 
-  return { el, update, nudge };
+  // 刚开始的几秒告诉家长声音在哪台设备上（家长这时还看着屏幕）
+  let toastTimer = 0;
+  function announce(text, ms = 9000) {
+    clearTimeout(toastTimer);
+    toast.textContent = text;
+    toast.hidden = false;
+    toastTimer = setTimeout(() => {
+      toast.hidden = true;
+    }, ms);
+  }
+
+  return { el, update, nudge, announce };
 }
 
 // —— 家长验证：一道乘法题（引导式访问可能关了系统键盘，所以自己画数字键） ——
@@ -469,17 +577,27 @@ export function gate({ onPass }) {
 // —— 家长面板 ——
 
 export function parentPanel(p) {
-  const { view, problem, deviceName, demo } = p;
+  const { view, problem, device, deviceName, demo } = p;
   const run = (fn) => async () => {
     closeOverlay();
     await fn();
   };
   const playing = view.item ? `${view.item.name}${view.item.by ? ` · ${view.item.by}` : ''}` : '没有在播放';
+  // 声音实际在哪台设备上，以 Spotify 报的为准；它没报就说我们让它在哪台上放的
+  const name = (device && device.name) || deviceName;
+  const live = view.kind === 'song' || view.kind === 'poem' || view.kind === 'other';
+  const sound = demo
+    ? '🔇 演示模式，没有声音'
+    : live && name
+      ? `🔊 声音在“${name}”上${device && device.volume === 0 ? '，但它的音量是 0' : ''}`
+      : '';
   return h(
     'div',
     { class: 'sheet-card panel' },
     h('div', { class: 'panel-head' }, h('h2', { text: '家长' }), h('button', { class: 'link', type: 'button', onclick: closeOverlay, text: '关闭' })),
-    h('p', { class: 'muted small', text: `${playing}${deviceName ? `（${deviceName}）` : ''}` }),
+    h('p', { class: 'muted small', text: playing }),
+    sound && h('p', { class: 'sound', text: sound }),
+    !demo && live && h('p', { class: 'muted small', text: '听不到？先看是不是这台设备，再看它的音量、有没有连着蓝牙耳机或音箱。' }),
     problemBox(problem, {
       retry: run(p.actions.retry),
       relogin: run(p.actions.relogin),
@@ -496,5 +614,46 @@ export function parentPanel(p) {
     ),
     h('p', { class: 'muted small', text: '暂停久了 Spotify 会在后台睡着，要先打开它才能继续。' }),
     h('button', { class: 'btn danger wide', type: 'button', onclick: run(p.onEnd), text: '⏹ 结束，回到家长首页' }),
+  );
+}
+
+// —— 家长：选声音从哪台设备出来 ——
+
+export function devicePicker({ load, current, toProblem, onPick }) {
+  const list = h('div', { class: 'stack' });
+  async function refresh() {
+    list.replaceChildren(h('p', { class: 'muted', text: '正在找设备…' }));
+    try {
+      const devices = await load();
+      if (!devices.length) {
+        list.replaceChildren(h('p', { text: '没有找到开着 Spotify 的设备。打开要用的那台设备上的 Spotify，随便放一首歌，再点“再找一次”。' }));
+        return;
+      }
+      list.replaceChildren(
+        ...devices.map((d) =>
+          h('button', {
+            class: `btn wide${d.name === current ? ' primary' : ''}`,
+            type: 'button',
+            text: (d.name === current ? '✓ ' : '') + deviceLabel(d),
+            onclick: () => {
+              closeOverlay();
+              onPick(d);
+            },
+          }),
+        ),
+      );
+    } catch (e) {
+      const copy = problemCopy(toProblem(e));
+      list.replaceChildren(h('div', { class: 'card warn' }, h('strong', { text: copy.title }), h('p', { text: copy.body })));
+    }
+  }
+  refresh();
+  return h(
+    'div',
+    { class: 'sheet-card panel' },
+    h('div', { class: 'panel-head' }, h('h2', { text: '声音从哪台设备出来？' }), h('button', { class: 'link', type: 'button', onclick: closeOverlay, text: '关闭' })),
+    h('p', { class: 'muted small', text: '选一台，以后都用它。这里只列得出开着 Spotify 的设备。' }),
+    list,
+    h('div', { class: 'row' }, h('a', { class: 'btn', href: 'spotify:', text: '打开 Spotify' }), h('button', { class: 'btn', type: 'button', onclick: refresh, text: '再找一次' })),
   );
 }

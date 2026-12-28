@@ -144,7 +144,14 @@ export function normPlayer(raw, now) {
     item,
     progressMs: raw.progress_ms || 0,
     durMs: item ? item.dur : 0,
-    device: raw.device ? { id: raw.device.id || null, name: raw.device.name || '' } : null,
+    device: raw.device
+      ? {
+          id: raw.device.id || null,
+          name: raw.device.name || '',
+          type: raw.device.type || '',
+          volume: typeof raw.device.volume_percent === 'number' ? raw.device.volume_percent : null,
+        }
+      : null,
   };
 }
 

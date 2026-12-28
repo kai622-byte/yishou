@@ -71,6 +71,8 @@ export class MockSpotify {
     this.awake = true; // 置为 false 模拟"Spotify 在后台睡着了"
     this.history = []; // 每首放过的曲目：{ uri, from, startAt, endAt, natural }
     this.device = { id: 'demo-phone', name: '演示 iPhone', type: 'Smartphone', is_active: true, is_restricted: false };
+    this.others = []; // 同一个账号下别的设备（电脑、音箱……），测试"声音跑到别处去"用
+    this.playedOn = null; // 最近一次"开始播放"指定的设备
   }
 
   durOf(uri) {
@@ -117,8 +119,13 @@ export class MockSpotify {
     }
   }
 
+  // 声音现在从哪台设备出来
+  speaker() {
+    return this.others.find((d) => d.id === this.playedOn) || this.device;
+  }
+
   need() {
-    if (!this.awake) throw notFound('Device not found');
+    if (!this.awake && this.speaker() === this.device) throw notFound('Device not found');
   }
 
   async me() {
@@ -139,15 +146,15 @@ export class MockSpotify {
   }
 
   async devices() {
-    return this.awake ? [{ ...this.device }] : [];
+    return [...(this.awake ? [this.device] : []), ...this.others].map((d) => ({ ...d }));
   }
 
   async state() {
-    if (!this.awake) return null;
+    if (!this.awake && this.speaker() === this.device) return null;
     this.advance();
     if (!this.cur) return null;
     return {
-      device: { ...this.device },
+      device: { ...this.speaker() },
       is_playing: this.playing,
       progress_ms: this.playing ? this.now() - this.cur.startAt : this.cur.pausedPos,
       item: this.byUri.get(this.cur.uri) || null,
@@ -166,8 +173,10 @@ export class MockSpotify {
     };
   }
 
-  async play({ uris }) {
-    this.need();
+  async play({ uris, deviceId = null }) {
+    const other = this.others.find((d) => d.id === deviceId);
+    if (!other && !this.awake) throw notFound('Device not found');
+    this.playedOn = other ? other.id : this.device.id;
     this.advance();
     this.cut();
     this.ctx = uris.slice();

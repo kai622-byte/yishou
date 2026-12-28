@@ -25,7 +25,7 @@ function rngFrom(seed) {
   };
 }
 
-async function setup({ poems = true, seed = 1 } = {}) {
+async function setup({ poems = true, seed = 1, here = null } = {}) {
   const clock = { t: 1_700_000_000_000 };
   const now = () => clock.t;
   const rng = rngFrom(seed);
@@ -36,6 +36,7 @@ async function setup({ poems = true, seed = 1 } = {}) {
     storage,
     now,
     rng,
+    here,
     wait: async (ms) => {
       clock.t += ms;
     },
@@ -259,4 +260,96 @@ test('会话存在本地：页面重开后接着锁', async () => {
   assert.equal(reopened.view().kind, 'song');
   assert.equal(reopened.view().canPick, false);
   assert.equal(await reopened.tap(reopened.lib.songs[7]), 'locked');
+});
+
+// —— 声音从哪台设备出来 ——
+// 页面只是遥控器。画面显示在放、声音却从另一台设备出来（或者根本没人听得到），家长是看不出原因的，
+// 所以规则是：不确定就问，记住了就只用那一台。
+
+const MAC = { id: 'mac-1', name: '书房的 Mac', type: 'Computer', is_active: false, is_restricted: false };
+const SPEAKER = { id: 'spk-1', name: '客厅音箱', type: 'Speaker', is_active: true, is_restricted: false };
+
+test('只有眼前这一台设备：直接用，并记住它', async () => {
+  const { api, ctl } = await setup({ here: 'mobile' });
+  assert.equal(await ctl.start(), 'started');
+  assert.equal(api.playedOn, 'demo-phone');
+  assert.equal(ctl.cfg.deviceName, '演示 iPhone');
+});
+
+test('还没记住设备、账号下不止一台：先问家长，哪怕其中一台正在用', async () => {
+  const { api, ctl } = await setup({ here: 'mobile' });
+  api.device.is_active = false;
+  api.others = [SPEAKER];
+  assert.equal(await ctl.start(), 'problem');
+  assert.equal(ctl.problem.kind, 'choose-device');
+  assert.deepEqual(
+    ctl.problem.devices.map((d) => d.name),
+    ['演示 iPhone', '客厅音箱'],
+  );
+  assert.equal(api.playedOn, null, '家长没选之前，不能在任何设备上开始放');
+  assert.equal(ctl.session, null);
+
+  ctl.setConfig({ deviceId: 'demo-phone', deviceName: '演示 iPhone' });
+  assert.equal(await ctl.start(), 'started');
+  assert.equal(api.playedOn, 'demo-phone');
+});
+
+test('手机上的 Spotify 睡着了，只看得到一台电脑：不替家长做主', async () => {
+  const { api, ctl } = await setup({ here: 'mobile' });
+  api.awake = false;
+  api.others = [MAC];
+  assert.equal(await ctl.start(), 'problem');
+  assert.equal(ctl.problem.kind, 'choose-device');
+  assert.equal(api.playedOn, null);
+});
+
+test('在电脑上打开页面、只看得到一台手机：也先问一句', async () => {
+  const { api, ctl } = await setup({ here: 'desktop' });
+  assert.equal(await ctl.start(), 'problem');
+  assert.equal(ctl.problem.kind, 'choose-device');
+  assert.equal(api.playedOn, null);
+});
+
+test('记住的设备不在线、别的设备在线：报出来，不悄悄换到别的设备上放', async () => {
+  const { api, ctl } = await setup({ here: 'mobile' });
+  await ctl.start();
+  await ctl.end();
+  api.awake = false;
+  api.others = [SPEAKER];
+  api.playedOn = null;
+
+  assert.equal(await ctl.start(), 'problem');
+  assert.equal(ctl.problem.kind, 'device-missing');
+  assert.equal(ctl.problem.deviceName, '演示 iPhone');
+  assert.deepEqual(
+    ctl.problem.devices.map((d) => d.name),
+    ['客厅音箱'],
+  );
+  assert.equal(api.playedOn, null);
+  assert.equal(ctl.cfg.deviceName, '演示 iPhone', '记住的设备不能被换掉');
+
+  api.awake = true; // 家长把手机上的 Spotify 叫醒了
+  assert.equal(await ctl.start(), 'started');
+  assert.equal(api.playedOn, 'demo-phone');
+});
+
+test('记住的设备换了 ID（Spotify 会这样）：按名字还认得出来', async () => {
+  const { api, ctl } = await setup({ here: 'mobile' });
+  await ctl.start();
+  await ctl.end();
+  api.device.id = 'demo-phone-new-id';
+  api.others = [MAC];
+  assert.equal(await ctl.start(), 'started');
+  assert.equal(api.playedOn, 'demo-phone-new-id');
+  assert.equal(ctl.cfg.deviceId, 'demo-phone-new-id');
+});
+
+test('家长选了另一台设备：就在那一台上放，状态里也看得到是它', async () => {
+  const { api, ctl } = await setup({ here: 'mobile' });
+  api.others = [SPEAKER];
+  ctl.setConfig({ deviceId: SPEAKER.id, deviceName: SPEAKER.name });
+  assert.equal(await ctl.start(), 'started');
+  assert.equal(api.playedOn, 'spk-1');
+  assert.equal(ctl.player.device.name, '客厅音箱');
+  assert.equal(ctl.player.device.type, 'Speaker');
 });

@@ -7,9 +7,15 @@ import { Controller, explain } from './controller.js';
 import * as ui from './ui.js';
 
 const params = new URLSearchParams(location.search);
+const UA = navigator.userAgent;
 const DEMO = params.has('demo');
-const IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const IOS = /iPad|iPhone|iPod/.test(UA) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const STANDALONE = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+// iPhone 上别的 app 自带的浏览器（微信之类）没有“添加到主屏幕”，第三方浏览器装出来的也带不走登录。
+// 这些浏览器的 UA 要么没有 Safari/，要么带着自己的标记。
+const IOS_NOT_SAFARI = IOS && !STANDALONE && (!/Safari\//.test(UA) || /CriOS|FxiOS|EdgiOS|OPiOS|OPT\/|DuckDuckGo|MicroMessenger|QQ\/|Weibo|DingTalk|AlipayClient|Line\/|FBAN|FBAV|Instagram/i.test(UA));
+// 页面开在手机还是电脑上：只找到一台设备时，用来判断它是不是眼前这台
+const HERE = IOS || /Android|Mobi/.test(UA) ? 'mobile' : 'desktop';
 
 let ctl = null;
 let kid = null;
@@ -21,7 +27,7 @@ let ticker = 0;
 function makeController() {
   const c = DEMO
     ? new Controller({ api: new MockSpotify(), storage: memoryStore() })
-    : new Controller({ api: new Spotify({ token: (o) => auth.accessToken(o) }), storage: store });
+    : new Controller({ api: new Spotify({ token: (o) => auth.accessToken(o) }), storage: store, here: HERE });
   c.subscribe(onChange);
   return c;
 }
@@ -44,6 +50,8 @@ function route() {
     screen = 'install';
     return ui.mount(
       ui.installScreen({
+        notSafari: IOS_NOT_SAFARI,
+        url: `${auth.redirectUri()}?client_id=${auth.getAuth().clientId}`,
         onUseHere: () => {
           store.set('browserOk', true);
           route();
@@ -71,10 +79,14 @@ const NOTICES = {
 function showConnect(status, detail) {
   screen = 'connect';
   const base = status && NOTICES[status];
-  const saved = (store.get('auth') || {}).clientId || store.get('clientId') || params.get('client_id') || CLIENT_ID || '';
+  // 别人准备好的链接（?client_id=…）优先：收到链接的人只需要点“连接 Spotify”
+  const saved = (params.get('client_id') || (store.get('auth') || {}).clientId || store.get('clientId') || CLIENT_ID || '').trim();
   ui.mount(
     ui.connectScreen({
       clientId: saved,
+      // Client ID 已经有了就只留一个按钮；上次登录没通过的话，把步骤摆出来方便核对
+      simple: /^[0-9a-f]{32}$/i.test(saved) && status !== 'failed',
+      notSafari: IOS_NOT_SAFARI,
       redirect: auth.redirectUri(),
       notice: base && { title: base.title, body: detail ? `${base.body}（${detail}）` : base.body },
       prepare: (id) => auth.prepareLogin(id),
@@ -157,7 +169,8 @@ function showHome() {
       onSongs: () => chooseSongs(true),
       onPoems: () => choosePoems(true),
       onTogglePoems: (on) => ctl.setConfig({ poemsOn: on }),
-      onForgetDevice: () => ctl.setConfig({ deviceId: null, deviceName: null }),
+      onChooseDevice: chooseDevice,
+      realHref: location.pathname,
       onSignOut: async () => {
         await ctl.end();
         auth.signOut();
@@ -185,8 +198,23 @@ async function startSession() {
   }
   const result = await ctl.start();
   starting = false;
-  if (result === 'started') showKid();
-  else showHome();
+  if (result !== 'started') return showHome();
+  showKid();
+  // 家长刚点完“开始”，还看着屏幕：这时候说清楚声音在哪台设备上。以 Spotify 报的为准。
+  const name = (ctl.player && ctl.player.device && ctl.player.device.name) || ctl.cfg.deviceName;
+  if (!DEMO && kid && name) kid.announce(`🔊 声音在“${name}”上`);
+  return undefined;
+}
+
+function chooseDevice() {
+  ui.overlay(
+    ui.devicePicker({
+      current: ctl.cfg.deviceName,
+      load: () => ctl.usableDevices(),
+      toProblem: explain,
+      onPick: (d) => ctl.setConfig({ deviceId: d.id, deviceName: d.name }),
+    }),
+  );
 }
 
 function problemActions() {
@@ -215,6 +243,7 @@ function problemActions() {
 function showKid() {
   screen = 'kid';
   kid = ui.kidScreen({
+    demo: DEMO,
     songs: ctl.lib.songs,
     onTap: async (song) => {
       const result = await ctl.tap(song);
@@ -238,6 +267,7 @@ function openPanel() {
       demo: DEMO,
       view: ctl.view(),
       problem: ctl.problem,
+      device: ctl.player && ctl.player.device,
       deviceName: ctl.cfg.deviceName,
       actions: problemActions(),
       onPause: () => ctl.pause(),

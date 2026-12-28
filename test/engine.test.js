@@ -148,3 +148,11 @@ test('刚发完指令的几秒内什么都不能点', () => {
   assert.ok(!v.canPick && !v.canStart);
   assert.equal(deriveView(null, p, sets, now).kind, 'off');
 });
+
+test('播放状态里记着声音在哪台设备、音量多少（家长面板要显示）', () => {
+  const raw = { is_playing: true, progress_ms: 0, item: null, device: { id: 'd1', name: '客厅音箱', type: 'Speaker', volume_percent: 0 } };
+  assert.deepEqual(normPlayer(raw, 0).device, { id: 'd1', name: '客厅音箱', type: 'Speaker', volume: 0 });
+  // 手机通常不报音量
+  assert.equal(normPlayer({ ...raw, device: { id: 'd2', name: 'iPhone' } }, 0).device.volume, null);
+  assert.equal(normPlayer({ ...raw, device: null }, 0).device, null);
+});

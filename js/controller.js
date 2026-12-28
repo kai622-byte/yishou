@@ -22,6 +22,7 @@ export function explain(e) {
   const text = `${(e && e.reason) || ''} ${(e && e.message) || ''}`;
   if (e && e.code === 'no-device') return { kind: 'no-device' };
   if (e && e.code === 'choose-device') return { kind: 'choose-device', devices: e.devices || [] };
+  if (e && e.code === 'device-missing') return { kind: 'device-missing', deviceName: e.deviceName || '', devices: e.devices || [] };
   if (e && e.code === 'empty') return { kind: 'empty' };
   if (e && (e.code === 'relogin' || e.code === 'signed_out')) return { kind: 'relogin' };
   if (status === 401) return { kind: 'relogin' };
@@ -43,11 +44,13 @@ function coded(code, extra) {
 }
 
 export class Controller {
-  constructor({ api, storage, now = Date.now, rng = Math.random, wait }) {
+  // here：这个页面开在什么上面（'mobile' | 'desktop'），用来判断唯一的那台设备是不是眼前这台；不给就不判断
+  constructor({ api, storage, now = Date.now, rng = Math.random, wait, here = null }) {
     this.api = api;
     this.storage = storage;
     this.now = now;
     this.rng = rng;
+    this.here = here;
     this.wait = wait || ((ms) => new Promise((r) => setTimeout(r, ms)));
     this.cfg = { ...DEFAULT_CFG, ...(storage.get('cfg') || {}) };
     this.lib = storage.get('lib') || { songs: [], poems: [] };
@@ -119,17 +122,26 @@ export class Controller {
     return (await this.api.devices()).filter((d) => d && d.id && !d.is_restricted);
   }
 
-  // 设备 ID 不稳定，每次开始都重新找：记住的那台 > 同名的 > 正在用的 > 只有一台
+  // 页面上显示在放、声音却从别的设备出来，是最让人摸不着头脑的事，所以这里宁可多问一句：
+  // - 记住过设备：只用那一台（ID 会变，所以也认名字）。它不在线就报出来，绝不悄悄换一台。
+  // - 还没记住：只有一台、而且看起来就是眼前这台，才直接用；否则让家长选。
   async resolveDevice() {
     const list = await this.usableDevices();
     if (!list.length) throw coded('no-device');
-    const found =
-      list.find((d) => d.id === this.cfg.deviceId) ||
-      (this.cfg.deviceName && list.find((d) => d.name === this.cfg.deviceName)) ||
-      list.find((d) => d.is_active) ||
-      (list.length === 1 ? list[0] : null);
-    if (!found) throw coded('choose-device', { devices: list });
-    return found;
+    const { deviceId, deviceName } = this.cfg;
+    if (deviceId || deviceName) {
+      const found = list.find((d) => d.id === deviceId) || (deviceName && list.find((d) => d.name === deviceName));
+      if (found) return found;
+      throw coded('device-missing', { deviceName: deviceName || '', devices: list });
+    }
+    if (list.length === 1 && this.looksLikeHere(list[0])) return list[0];
+    throw coded('choose-device', { devices: list });
+  }
+
+  looksLikeHere(device) {
+    if (!this.here) return true;
+    const type = String(device.type || '').toLowerCase();
+    return this.here === 'mobile' ? type === 'smartphone' || type === 'tablet' : type === 'computer';
   }
 
   // 开始（或重新开始）播放我们排好的"歌、唐诗、歌、唐诗……"
