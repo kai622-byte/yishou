@@ -514,6 +514,191 @@ textarea.field {
   white-space: nowrap;
 }
 
+/* ———— 自己的音频文件：歌单管理 ———— */
+
+.choice.current {
+  border-color: var(--accent);
+}
+
+/* 藏起来的文件选择框：点包着它的 label 就等于点它 */
+.file-btn {
+  position: relative;
+  cursor: pointer;
+}
+
+.file-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.file-btn.busy {
+  opacity: 0.45;
+  pointer-events: none;
+}
+
+.status:empty {
+  display: none;
+}
+
+.llist {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.lrow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px;
+  border-radius: 16px;
+  background: var(--card);
+  box-shadow: var(--shadow-sm);
+}
+
+.lrow.broken {
+  background: #fff0d6;
+  box-shadow: none;
+}
+
+.lrow-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+}
+
+.lrow-art {
+  flex: none;
+  width: 48px;
+  height: 48px;
+  border-radius: 10px;
+  object-fit: cover;
+  background: #efe7dc;
+}
+
+.lrow-art.blank,
+.editor-art.blank {
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  font-size: 20px;
+}
+
+.lrow-txt {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.lrow-txt strong,
+.lrow-txt span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lbtn {
+  flex: none;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: #f1ebe3;
+  color: var(--ink);
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.lbtn[disabled] {
+  opacity: 0.3;
+}
+
+.lbtn.on {
+  background: var(--accent);
+  color: #fff;
+}
+
+.ldivider {
+  padding-top: 8px;
+  border-top: 1.5px dashed var(--line);
+  text-align: center;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.field.plain {
+  font: inherit;
+}
+
+.warn-text {
+  color: #9a5b00;
+}
+
+.editor {
+  max-height: 100%;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.editor-top {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.editor-art {
+  flex: none;
+  width: 88px;
+  height: 88px;
+  border-radius: 18px;
+  object-fit: cover;
+  background: #efe7dc;
+}
+
+.editor-name {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.confirm {
+  align-self: center;
+  font-weight: 600;
+}
+
+.emos {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.emo {
+  aspect-ratio: 1;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: #f6f1ea;
+  font-size: 20px;
+  line-height: 1;
+}
+
+.emo[aria-pressed='true'] {
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
 /* ———— 小孩的画面 ———— */
 
 .kid {
@@ -1038,6 +1223,12 @@ textarea.field {
   background: rgba(42, 34, 56, 0.5);
 }
 
+/* 贴着上沿放：里面有输入框时，键盘弹出来盖不住它 */
+.sheet.top {
+  place-items: start center;
+  padding-top: calc(env(safe-area-inset-top) + 18px);
+}
+
 .sheet-card {
   width: min(100%, 460px);
   padding: 20px;
@@ -1098,7 +1289,8 @@ textarea.field {
   .grid {
     grid-template-columns: repeat(5, minmax(0, 1fr));
   }
-  .sheet {
+  .sheet,
+  .sheet.top {
     place-items: center;
   }
 }

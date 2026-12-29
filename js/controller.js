@@ -1,6 +1,7 @@
 // 会话控制：把"小孩点了一首歌"翻译成对播放器的指令。
-// api 可以是 Spotify（spotify.js）、Apple Music（apple.js）或模拟的（mock.js），接口相同。
-// api.local 为真表示播放器就在这个页面里（Apple Music）：问状态不花网络，也没有"别的设备"。
+// api 可以是 Spotify（spotify.js）、Apple Music（apple.js）、自己的音频文件（files.js）或模拟的（mock.js），接口相同。
+// api.local 为真表示播放器就在这个页面里（Apple Music、自己的文件）：问状态不花网络，也没有"别的设备"。
+// api.stopAfterCurrent 存在表示播放器完全是我们自己的（自己的文件）：一轮的最后一首可以让它完整放完再停。
 
 import {
   IDLE_CONFIRM_MS,
@@ -18,7 +19,8 @@ import {
 
 const ENQUEUE_GAP_MS = 450; // 唐诗和歌分两次入队，Spotify 不保证并发指令的顺序，隔一下
 const PASSING = new Set(['network', 'rate']); // 能问到状态了，这些提示就过时了
-const PLAYBACK = new Set(['tap-to-play', 'apple-silent', 'apple-content', 'apple-elsewhere', 'apple-drm']); // 已经在响了，这些也过时了
+// 已经在响了，这些也过时了
+const PLAYBACK = new Set(['tap-to-play', 'apple-silent', 'apple-content', 'apple-elsewhere', 'apple-drm', 'file-silent', 'file-stalled', 'file-broken', 'file-missing', 'file-storage']);
 
 // shelf        摆几首歌给小孩选（0 = 歌单里全部）。少而固定，位置每天一样。
 // pickWindow   一首歌只剩多少秒时才可以点下一首（0 = 随时）。点得晚，等得就短。
@@ -45,7 +47,7 @@ export function explain(e) {
   if (code === 'empty') return { kind: 'empty' };
   if (code === 'relogin' || code === 'signed_out') return { kind: 'relogin' };
   if (code === 'network' || code === 'quota') return { kind: code };
-  if (typeof code === 'string' && (code === 'tap-to-play' || code.startsWith('apple-'))) return { kind: code, detail: text.trim() };
+  if (typeof code === 'string' && (code === 'tap-to-play' || code.startsWith('apple-') || code.startsWith('file-'))) return { kind: code, detail: text.trim() };
   if (status === 401) return { kind: 'relogin' };
   if (status === 403) {
     if (/not be registered|not registered/i.test(text)) return { kind: 'not-registered' };
@@ -146,6 +148,15 @@ export class Controller {
     this.sets = makeSets(this.lib);
     this.emit();
     return this.lib;
+  }
+
+  // 歌一首都没有了（自己的文件全删了）：上次存下来的歌单不能再用
+  clearLibrary() {
+    this.lib = { songs: [], poems: [] };
+    this.storage.set('lib', this.lib);
+    this.sets = makeSets(this.lib);
+    this.primed = null;
+    this.emit();
   }
 
   // 摆出来给小孩选的歌：歌单最前面的几首。自动往下放的也只在这几首里挑，看到的就是会放的。
@@ -291,14 +302,20 @@ export class Controller {
       this.netFails = 0;
       const live = !!(this.player && this.player.item && this.player.isPlaying);
       if (this.problem && (PASSING.has(this.problem.kind) || (live && PLAYBACK.has(this.problem.kind)))) this.problem = null;
-      // 这一轮听够了，三种收尾：
+      // 这一轮听够了，几种收尾：
       //   最后一首快放完：提前一点停，免得后面排着的漏出声音
+      //     （播放器是我们自己的话不用掐：告诉它"放完这首就停"，让歌完整放完，它说放完了就收尾）
       //   没赶上，后面的已经开始响了（over）：马上停
       //   最后一首自己放完、后面什么都没有：确认真的停了就算结束
       const s = this.session;
       const v = deriveView(s, this.player, this.sets, now);
       const spent = s.limit > 0 && (s.songs || 0) >= s.limit;
-      if (!s.done && (s.over || (v.kind === 'song' && v.last && v.remaining <= LAST_CUT_MS) || (spent && v.kind === 'idle'))) {
+      const whole = typeof this.api.stopAfterCurrent === 'function';
+      const lastSong = v.kind === 'song' && v.last;
+      if (whole && lastSong && !s.done) this.api.stopAfterCurrent();
+      const cut = !whole && lastSong && v.remaining <= LAST_CUT_MS;
+      const ranOut = spent && (v.kind === 'idle' || (whole && !!raw && raw.ended === true));
+      if (!s.done && (s.over || cut || ranOut)) {
         await this.finish();
       }
     } catch (e) {
@@ -326,7 +343,7 @@ export class Controller {
       // 播放器就在页面里，问状态不花网络；换歌时它还会主动通知。最后一首要掐着点收尾。
       if (this.session && this.session.done) return 5000;
       const lv = this.view();
-      if (lv.kind === 'song' && lv.last) return Math.min(1000, Math.max(40, lv.remaining - LAST_CUT_MS + 20));
+      if (lv.kind === 'song' && lv.last && typeof this.api.stopAfterCurrent !== 'function') return Math.min(1000, Math.max(40, lv.remaining - LAST_CUT_MS + 20));
       return 1000;
     }
     if (this.session && this.session.done) return 60000;
@@ -388,6 +405,14 @@ export class Controller {
       this.busy = false;
       this.emit();
     }
+  }
+
+  // 点好的那首放不出来（文件坏了）：把"已选"撤掉，不让小孩白等一首歌的时间
+  unpick(uri) {
+    if (!this.session || !this.session.pick || this.session.pick.uri !== uri) return;
+    this.session = { ...this.session, pick: null };
+    this.saveSession();
+    this.emit();
   }
 
   // —— 以下是家长面板里的操作 ——

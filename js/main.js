@@ -4,6 +4,8 @@ import { store, memoryStore, scoped, getService, setService, getApple, saveApple
 import { Spotify } from './spotify.js';
 import { MockSpotify, demoCatalog } from './mock.js';
 import * as apple from './apple.js';
+import { openDb } from './filedb.js';
+import { EMOJI, LISTS, LocalFiles, makeProbe, shrinkImage } from './files.js';
 import { Controller, explain } from './controller.js';
 import * as ui from './ui.js';
 
@@ -29,13 +31,17 @@ let ticker = 0;
 let routeSeq = 0; // 每换一次画面加一：等网络的那一步回来时，发现画面已经换了就不再插手
 let am = null; // 连上 Apple Music 以后：{ api }
 let amPending = null;
+let lf = null; // 自己的音频文件，打开存储以后：{ api }
+let lfPending = null;
+let metaFor = '';
+let shellAsked = false;
 let libFresh = false; // 这次打开页面以后读过歌单没有
 let libTriedAt = 0;
 let subChecked = false;
 let wake = null;
 let wakeBusy = false;
 
-// 现在用的是哪家：'demo' | 'spotify' | 'apple' | null（还没选）
+// 现在用的是哪家：'demo' | 'spotify' | 'apple' | 'files' | null（还没选）
 function service() {
   if (DEMO) return 'demo';
   return getService() || (auth.getAuth() ? 'spotify' : getApple() ? 'apple' : null);
@@ -48,6 +54,8 @@ function makeController(svc) {
   } else if (svc === 'apple') {
     c = new Controller({ api: am.api, storage: scoped(store, 'apple.'), here: HERE });
     am.api.recall([...c.lib.songs, ...c.lib.poems]);
+  } else if (svc === 'files') {
+    c = new Controller({ api: lf.api, storage: scoped(store, 'files.'), here: HERE });
   } else {
     c = new Controller({ api: new Spotify({ token: (o) => auth.accessToken(o) }), storage: store, here: HERE });
   }
@@ -73,24 +81,28 @@ function route() {
   const svc = service();
   ui.setService(svc);
   if (!svc) return showService();
+  if (svc === 'files') return routeFiles(routeSeq);
   return svc === 'apple' ? routeApple(routeSeq) : routeSpotify();
 }
+
+const onFiles = () => !!(lf && ctl && ctl.api === lf.api);
 
 // 已经连上了：该去哪个画面
 function enter() {
   if (ctl.session && ctl.session.active) return showKid();
-  if (!ctl.cfg.songs) return chooseSongs(false);
+  if (!ctl.cfg.songs) return onFiles() ? showLibrary('songs') : chooseSongs(false);
   return showHome();
 }
 
 const needsInstall = () => IOS && !STANDALONE && !store.get('browserOk');
 
-function showInstall(url) {
+function showInstall(url, files = false) {
   screen = 'install';
   ui.mount(
     ui.installScreen({
       notSafari: IOS_NOT_SAFARI,
       url,
+      files,
       onUseHere: () => {
         store.set('browserOk', true);
         route();
@@ -99,23 +111,39 @@ function showInstall(url) {
   );
 }
 
-function showService() {
+// canGoBack：已经在用一家了，只是来看看别的；不换就原样回去
+function showService(canGoBack = false) {
   screen = 'service';
-  const choose = (svc) => () => {
-    setService(svc);
+  const current = canGoBack ? service() : null;
+  const choose = (svc) => async () => {
+    if (svc !== current) {
+      routeSeq += 1;
+      if (lf) lf.api.stopPreview();
+      if (ctl) await ctl.end(); // 换一家：把正在放的停掉
+      ctl = null;
+      kid = null;
+      setService(svc);
+    }
     route();
   };
-  ui.mount(ui.serviceScreen({ notSafari: IOS_NOT_SAFARI, url: location.href, onApple: choose('apple'), onSpotify: choose('spotify'), demoHref: '?demo' }));
+  ui.mount(
+    ui.serviceScreen({
+      notSafari: IOS_NOT_SAFARI,
+      url: location.href,
+      current,
+      onFiles: choose('files'),
+      onApple: choose('apple'),
+      onSpotify: choose('spotify'),
+      onBack: canGoBack ? route : null,
+      demoHref: '?demo',
+    }),
+  );
 }
 
-async function switchService() {
+function switchService() {
   routeSeq += 1;
   stopLoops();
-  if (ctl) await ctl.end();
-  ctl = null;
-  kid = null;
-  setService(service() === 'apple' ? 'spotify' : 'apple');
-  route();
+  showService(!!service());
 }
 
 // —— Spotify ——
@@ -273,19 +301,24 @@ function checkSubscription() {
 
 // 播放器就在页面里：换歌、停下来，它会主动说
 function onPlayerEvent() {
-  if (screen === 'kid' && ctl && ctl.api.local) ctl.poll().then(schedulePoll);
+  if (!ctl || !ctl.api.local) return;
+  if (onFiles()) nowPlayingInfo();
+  if (screen === 'kid') ctl.poll().then(schedulePoll);
 }
 
 // 放着放着出了错。正在“开始 / 点歌”的那一步自己会报，这里不抢；只放得出试听不是哪一步的错，照报。
 function onPlayerProblem(e) {
-  if (!ctl || !ctl.api.local || !ctl.session || !ctl.session.active) return;
+  if (!ctl || !ctl.api.local) return;
+  if (onFiles() && e.uri) fileTrouble(e);
+  if (!ctl.session || !ctl.session.active) return;
   if (ctl.busy && e.code !== 'apple-preview') return;
   ctl.fail(e);
 }
 
-// 在页面里放歌时，“开始”那一下来不及先读歌单（要等网络），所以回到首页时在后台读一次，让新加的歌进来
+// 在页面里放歌时，“开始”那一下来不及先读歌单（要等网络），所以回到首页时在后台读一次，让新加的歌进来。
+// 自己的文件不用：歌单就在手机上，每次改动都当场读过了。
 function refreshLibrary() {
-  if (!ctl || !ctl.api.local || screen !== 'home' || starting || !ctl.cfg.songs) return;
+  if (!ctl || !am || ctl.api !== am.api || screen !== 'home' || starting || !ctl.cfg.songs) return;
   const now = Date.now();
   if ((libFresh && now - (ctl.lib.at || 0) < LIB_MAX_AGE_MS) || now - libTriedAt < 30_000) return;
   libTriedAt = now;
@@ -323,6 +356,240 @@ async function syncWake() {
     /* 省电模式之类的情况下系统会拒绝：那就靠家长把自动锁定关掉 */
   }
   wakeBusy = false;
+}
+
+// —— 自己的音频文件 ——
+
+function connectFiles() {
+  if (!lfPending) {
+    lfPending = (async () => {
+      const db = await openDb();
+      apple.guardMediaSession(); // 锁屏上的“上一首 / 下一首 / 拖进度”按了没用
+      const api = new LocalFiles({ db, audio: new Audio(), aux: new Audio(), probe: makeProbe(), thumb: shrinkImage, here: HERE, onChange: onPlayerEvent, onProblem: onPlayerProblem });
+      await api.refresh();
+      return { api };
+    })();
+    lfPending.catch(() => {
+      lfPending = null; // 没打开，下次可以重来
+    });
+  }
+  return lfPending;
+}
+
+async function routeFiles(mine) {
+  // 先装到主屏幕再加歌：歌是存在主屏幕那个图标里的，在 Safari 里加的带不过去
+  if (needsInstall()) return showInstall(`${SITE}?files`, true);
+  keepShell();
+  if (!lf) {
+    showFiles('loading');
+    try {
+      lf = await connectFiles();
+    } catch (e) {
+      if (mine === routeSeq) showFiles('failed', explain(e));
+      return undefined;
+    }
+    if (mine !== routeSeq) return undefined;
+  }
+  if (!ctl) {
+    ctl = makeController('files');
+    await syncLibrary();
+    if (mine !== routeSeq) return undefined;
+  }
+  return enter();
+}
+
+function showFiles(stage, problem = null) {
+  screen = 'files';
+  ui.mount(ui.filesScreen({ stage, problem, onRetry: route, onSwitch: switchService }));
+}
+
+// 自己的音频文件不靠网络放歌：把页面本身也存一份（sw.js），没有网的时候照样打得开
+function keepShell() {
+  if (shellAsked || !('serviceWorker' in navigator) || !window.isSecureContext) return;
+  shellAsked = true;
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+}
+
+// 歌单变了（加了、删了、挪了、改了名、有一首放不出来了）：让规则那一层重新认一遍
+async function syncLibrary() {
+  const c = ctl;
+  const api = lf.api;
+  const songs = api.usable('songs').length;
+  const poems = api.usable('poems').length;
+  const patch = {};
+  if (!!c.cfg.songs !== songs > 0) patch.songs = songs ? { id: 'songs', name: LISTS.songs } : null;
+  if (!!c.cfg.poems !== poems > 0) {
+    patch.poems = poems ? { id: 'poems', name: LISTS.poems } : null;
+    if (poems) patch.poemsOn = true; // 刚加了唐诗：就是想听，直接打开
+  }
+  if (Object.keys(patch).length) c.setConfig(patch);
+  if (!songs) {
+    c.clearLibrary();
+    if (c.session) await c.end(); // 没有歌了，这一轮进行不下去
+    return;
+  }
+  try {
+    await c.loadLibrary();
+    if (c.problem && c.problem.kind === 'empty') c.clearProblem();
+  } catch (e) {
+    c.fail(e);
+  }
+  warmShelf();
+}
+
+// 把摆出来的那几首提前读进内存：点下去的那一刻不用等，直接出声
+function warmShelf() {
+  if (!onFiles()) return;
+  lf.api.warm([...ctl.shelf(), ...(ctl.cfg.poemsOn ? ctl.lib.poems : [])].map((it) => it.uri));
+}
+
+const shelfKey = () => ctl.shelf().map((it) => it.uri).join('|');
+
+// 有一首放不出来：小孩要是点了它，把“已选”撤掉；它要是被标成放不出来了，格子里就不再摆它
+function fileTrouble(e) {
+  const c = ctl;
+  const before = shelfKey();
+  c.unpick(e.uri);
+  syncLibrary().then(() => {
+    if (c === ctl && screen === 'kid' && c.session && c.session.active && shelfKey() !== before) showKid();
+  });
+}
+
+// 锁屏和控制中心上显示歌名（不设的话显示的是一串没有意义的地址）
+function nowPlayingInfo() {
+  if (!('mediaSession' in navigator) || typeof MediaMetadata !== 'function') return;
+  const cur = lf.api.cur;
+  const row = cur ? lf.api.byId.get(String(cur.uri).replace(/^file:/, '')) : null;
+  const key = row ? `${row.id}|${row.name}` : '';
+  if (key === metaFor) return;
+  metaFor = key;
+  try {
+    navigator.mediaSession.metadata = row
+      ? new MediaMetadata({ title: row.name, artist: '一首一首', artwork: [{ src: new URL('icons/icon-512.png', location.href).href, sizes: '512x512', type: 'image/png' }] })
+      : null;
+  } catch {
+    /* 没有也不影响放歌 */
+  }
+}
+
+const rowInfo = (row, shelf) => ({ id: row.id, name: row.name, img: lf.api.imgOf(row), dur: row.dur, size: row.size, broken: !!row.broken, shelf: !!shelf && shelf.has(`file:${row.id}`) });
+
+function showLibrary(list, extra = {}) {
+  const again = screen === `library:${list}`;
+  stopLoops();
+  kid = null;
+  screen = `library:${list}`;
+  const api = lf.api;
+  const shelf = list === 'songs' ? new Set(ctl.shelf().map((it) => it.uri)) : null;
+  ui.mount(
+    ui.libraryScreen({
+      list,
+      ios: IOS,
+      rows: api.list(list).map((row) => rowInfo(row, shelf)),
+      total: { count: api.rows.length, bytes: api.totalBytes() },
+      volatile: IOS && !STANDALONE,
+      onBack: () => {
+        api.stopPreview();
+        showHome();
+      },
+      onBless: () => api.probe.bless(),
+      onAdd: (files, say) => addFiles(list, files, say),
+      onPreview: (id, onStop) => previewSong(id, onStop),
+      onStopPreview: () => api.stopPreview(),
+      onMove: (id, delta) => moveSong(list, id, delta),
+      onEdit: (id) => openEditor(list, id),
+      ...extra,
+    }),
+    { keep: again },
+  );
+}
+
+async function addFiles(list, files, say) {
+  const api = lf.api;
+  api.stopPreview();
+  let res;
+  try {
+    res = await api.importFiles(files, { list, onProgress: (i, n, name) => say(i < n ? `正在加第 ${i + 1} 个，共 ${n} 个：${name}` : '快好了…') });
+  } catch {
+    res = { added: [], skipped: files.map((f) => ({ name: f.name, why: 'storage' })), stopped: 'storage' };
+  }
+  // 请浏览器别清这里存的东西（装到主屏幕以后一般都会答应）
+  if (res.added.length && navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+  await syncLibrary();
+  if (screen !== `library:${list}`) return;
+  showLibrary(list, {
+    report: { added: res.added.length, broken: res.added.filter((r) => r.broken).map((r) => r.name), skipped: res.skipped, other: LISTS[list === 'songs' ? 'poems' : 'songs'] },
+  });
+}
+
+// 在点击里直接调用（试听的声音要在点击的当下发出）。返回 { ok, row, text }
+function previewSong(id, onStop) {
+  const api = lf.api;
+  const was = !!(api.byId.get(id) || {}).broken;
+  const done = (ok, text) => {
+    const row = api.byId.get(id);
+    if (row && !!row.broken !== was) syncLibrary(); // 放得出来 / 放不出来变了：给小孩的歌单跟着变
+    return { ok, text, row: row ? rowInfo(row, null) : null };
+  };
+  return api.preview(id, { onStop }).then(
+    (ok) => done(ok, ''),
+    (e) => done(false, ui.problemSentence(explain(e))),
+  );
+}
+
+async function moveSong(list, id, delta) {
+  lf.api.stopPreview();
+  try {
+    await lf.api.move(id, delta);
+  } catch (e) {
+    return showLibrary(list, { notice: ui.problemSentence(explain(e)) });
+  }
+  await syncLibrary();
+  return showLibrary(list);
+}
+
+function openEditor(list, id, notice = '') {
+  const api = lf.api;
+  const row = api.byId.get(id);
+  if (!row) return;
+  // 改完重画歌单，再把这一首重新打开
+  const run = async (work) => {
+    let text = '';
+    try {
+      await work();
+    } catch (e) {
+      text = ui.problemSentence(explain(e));
+    }
+    await syncLibrary();
+    if (screen !== `library:${list}`) return;
+    showLibrary(list);
+    openEditor(list, id, text);
+  };
+  const art = row.art || {};
+  ui.overlay(
+    ui.songEditor({
+      row: { id, name: row.name, img: api.imgOf(row), broken: !!row.broken, emoji: art.kind === 'emoji' ? art.emoji : '', canRestore: !!row.hasCover && !(art.kind === 'image' && art.from === 'cover') },
+      emojis: EMOJI,
+      notice,
+      onRename: (name) => run(() => api.rename(id, name)),
+      onPhoto: (file) => run(() => api.setPhoto(id, file)),
+      onEmoji: (emoji) => run(() => api.setEmoji(id, emoji)),
+      onCover: () => run(() => api.restoreCover(id)),
+      onPreview: (onStop) => previewSong(id, onStop),
+      onStopPreview: () => api.stopPreview(),
+      onDelete: async () => {
+        let text = '';
+        try {
+          await api.remove(id);
+        } catch (e) {
+          text = ui.problemSentence(explain(e));
+        }
+        await syncLibrary();
+        if (screen === `library:${list}`) showLibrary(list, { notice: text });
+      },
+    }),
+    { top: true, onClose: () => api.stopPreview() },
+  );
 }
 
 // —— 选歌单 ——
@@ -394,10 +661,13 @@ function showHome() {
   const a = svc === 'spotify' ? auth.getAuth() : null;
   const saved = svc === 'apple' ? getApple() : null;
   const info = saved ? apple.tokenInfo(saved.dev) : null;
+  const files = onFiles();
   ui.mount(
     ui.homeScreen({
       demo: DEMO,
       local: !!ctl.api.local,
+      files,
+      broken: files ? lf.api.rows.filter((r) => r.broken).length : 0,
       cfg: ctl.cfg,
       lib: ctl.lib,
       busy: starting,
@@ -405,8 +675,8 @@ function showHome() {
       expiresOn: a && a.authorizedAt ? new Date(a.authorizedAt + auth.REFRESH_LIFETIME_MS) : null,
       tokenUntil: info ? new Date(info.exp * 1000) : null,
       onStart: startSession,
-      onSongs: () => chooseSongs(true),
-      onPoems: choosePoems,
+      onSongs: files ? () => showLibrary('songs') : () => chooseSongs(true),
+      onPoems: files ? () => showLibrary('poems') : choosePoems,
       onSet: (patch) => ctl.setConfig(patch),
       onChooseDevice: chooseDevice,
       realHref: location.pathname,
@@ -419,6 +689,7 @@ function showHome() {
   );
   syncWake();
   refreshLibrary();
+  warmShelf();
 }
 
 async function signOut() {
@@ -494,7 +765,7 @@ function problemActions() {
       ctl.clearProblem();
       if (!ctl.session || !ctl.session.active) return startSession();
       const v = ctl.view();
-      if (v.kind === 'paused') return ctl.resume();
+      if (v.kind === 'paused' || kind === 'file-stalled') return ctl.resume(); // 卡住了：再说一次“播放”
       if (ctl.api.local && v.kind !== 'done') {
         // 没有东西在放：重新开始（排好的队还在就直接放）。放到一半停了：接着放。
         if (v.canStart || kind === 'tap-to-play' || !ctl.player || !ctl.player.item) return ctl.start();
@@ -510,6 +781,8 @@ function problemActions() {
     relogin: signOut,
     token: replaceToken,
     reload: () => location.reload(),
+    // 自己的文件：去歌单里处理。小孩还在听的时候不给（歌单要等这一轮结束再动）
+    manage: onFiles() && !(ctl.session && ctl.session.active) ? () => showLibrary('songs') : null,
   };
 }
 
@@ -526,9 +799,11 @@ function showKid() {
   });
   ui.mount(kid.el);
   renderKid();
+  clearInterval(ticker);
   ticker = setInterval(renderKid, 500);
   ctl.poll().then(schedulePoll);
   syncWake();
+  warmShelf();
 }
 
 function renderKid() {
@@ -647,6 +922,8 @@ async function boot() {
     setService('spotify');
   } else if (params.has('client_id')) {
     setService('spotify');
+  } else if (params.has('files')) {
+    setService('files'); // 别人发来的、或者从别的浏览器带过来的链接：直接用自己的音频文件
   }
   if (cb.status === 'none' || cb.status === 'ok') return route();
   ui.setService('spotify');

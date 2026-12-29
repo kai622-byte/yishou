@@ -76,11 +76,11 @@ function delCookie(name) {
   document.cookie = `${name}=; Max-Age=0; Path=${basePath()}; SameSite=Lax`;
 }
 
-// —— 用的是哪家音乐服务（'spotify' | 'apple'）——
+// —— 用的是哪家音乐服务（'spotify' | 'apple' | 'files'）——
 
 export function getService() {
   const s = store.get('service') || getCookie(SERVICE);
-  return s === 'spotify' || s === 'apple' ? s : null;
+  return s === 'spotify' || s === 'apple' || s === 'files' ? s : null;
 }
 
 export function setService(service) {
