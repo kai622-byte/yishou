@@ -6,6 +6,7 @@ export const PICK_GRACE_MS = 20000; // 点的歌按预计早该放完却一直�
 export const SETTLE_MS = 3000; // 发完指令后 Spotify 的状态要过一会儿才更新
 export const MAX_PAIRS = 30; // 一次交给 Spotify 的"歌 + 唐诗"组数上限
 export const MIN_PAIRS = 20; // 歌单很短时循环凑够这么多组，不依赖 Spotify 的循环播放
+export const LAST_CUT_MS = 700; // 一轮的最后一首只剩这么点时间就收尾：提前一点停，免得下一首漏出声音
 
 const norm = (s) => String(s || '').trim().toLowerCase();
 
@@ -98,7 +99,7 @@ export function shuffled(arr, rng = Math.random) {
 // 交给 Spotify 的播放列表：歌、唐诗、歌、唐诗……由 Spotify 自己按顺序放，
 // 所以就算手机锁屏、这个页面睡着了，顺序也不会乱。
 export function buildList(songs, poems, opts = {}) {
-  const { first = null, rng = Math.random, maxPairs = MAX_PAIRS, minPairs = MIN_PAIRS } = opts;
+  const { first = null, rng = Math.random, maxPairs = MAX_PAIRS, minPairs = MIN_PAIRS, trailingPoem = true } = opts;
   if (!songs.length) return [];
   const want = Math.min(maxPairs, Math.max(songs.length, minPairs));
   const order = first
@@ -125,6 +126,7 @@ export function buildList(songs, poems, opts = {}) {
     lastPoem = p.uri;
     uris.push(p.uri);
   }
+  if (!trailingPoem && poems.length && uris.length > 1) uris.pop();
   return uris;
 }
 
@@ -197,39 +199,65 @@ export function applyPoll(session, player, sets, now) {
   if (s.pick && !s.pausedAt && now > s.pick.until + PICK_GRACE_MS) s.pick = null;
   if (live && s.nowPicked && !same(player.item, s.nowPicked)) s.nowPicked = null;
   if (live && classify(player.item, sets) === 'poem') s.lastPoem = player.item.uri;
+
+  // 数这一轮放到第几首歌。换了曲目，或者同一首从头再来，都算新的一首。
+  if (live) {
+    const pos = position(player, now);
+    const t = s.track;
+    if (!t || !same(player.item, t) || pos + 3000 < t.pos) {
+      if (s.limit > 0 && (s.songs || 0) >= s.limit) s.over = true; // 最后一首已经放完，后面的不该再响
+      else if (classify(player.item, sets) === 'song') s.songs = (s.songs || 0) + 1;
+    }
+    s.track = { uri: player.item.uri, name: player.item.name, by: player.item.by, pos };
+  }
   return s;
 }
 
 // 当前该给小孩看什么、能不能点
-//   song  我们的歌在放：没点过就可以点一首当"下一首"
+//   song  我们的歌在放：到了可以点的时候、还没点过，就可以点一首当"下一首"
 //   poem  唐诗在放：只能听
 //   other 在放别的东西 / idle 真的停了：点一首直接开始
 //   wait  状态还没稳定：什么都不能点（宁可多锁一会儿，也不给切歌的空子）
+//   done  这一轮听够了：音乐盒休息，什么都点不动
+// 会话里的两个家长设置：
+//   window 一首歌只剩这么多毫秒时才可以点下一首（0 = 随时）。点得晚，等得就短。
+//   limit  一轮听几首歌（0 = 不限）。最后一首不再接受点歌。
 export function deriveView(session, player, sets, now) {
   if (!session || !session.active) return { kind: 'off' };
+  const limit = session.limit || 0;
+  const count = session.songs || 0;
+  const round = limit > 0 ? { total: limit, at: Math.min(count, limit) } : null;
+  const spent = limit > 0 && count >= limit;
+  if (session.done) return { kind: 'done', item: null, pick: null, round };
+
   const pick = session.pick || null;
   const item = (player && player.item) || null;
-  if (session.pausedAt) return { kind: 'paused', item, pick };
-  if (now < (session.settleUntil || 0)) return { kind: 'wait', item, pick };
+  if (session.pausedAt) return { kind: 'paused', item, pick, round };
+  if (now < (session.settleUntil || 0)) return { kind: 'wait', item, pick, round };
 
   const silentLong = !!session.silentSince && now - session.silentSince >= IDLE_CONFIRM_MS;
-  if (!item) return silentLong ? { kind: 'idle', item: null, pick: null, canStart: true } : { kind: 'wait', item, pick };
+  if (!item) return silentLong ? { kind: 'idle', item: null, pick: null, round, canStart: !spent } : { kind: 'wait', item, pick, round };
 
   const dur = player.durMs || 0;
   const pos = position(player, now);
-  const base = { item, pos, dur, remaining: Math.max(0, dur - pos), pick };
-  if (!player.isPlaying) return silentLong ? { ...base, pick: null, kind: 'idle', canStart: true } : { ...base, kind: 'wait' };
+  const base = { item, pos, dur, remaining: Math.max(0, dur - pos), pick, round };
+  if (!player.isPlaying) return silentLong ? { ...base, pick: null, kind: 'idle', canStart: !spent } : { ...base, kind: 'wait' };
 
   const cls = classify(item, sets);
   if (cls === 'poem') return { ...base, kind: 'poem' };
   if (cls === 'song') {
+    const win = session.window || 0;
+    const open = win <= 0 || base.remaining <= win;
     return {
       ...base,
       kind: 'song',
-      canPick: !pick && base.remaining > PICK_GUARD_MS,
+      last: spent,
+      opensIn: spent || pick || open ? 0 : base.remaining - win,
+      openAt: spent || win <= 0 ? 0 : Math.max(0, dur - win), // 唱到这个位置（毫秒）才可以点；0 = 从头就可以（画面上不用标）
+      canPick: !pick && !spent && open && base.remaining > PICK_GUARD_MS,
       mine: same(item, session.nowPicked),
     };
   }
   // 正等着点的歌出场时不给重新开始，否则认不出歌的时候就成了切歌的后门
-  return { ...base, kind: 'other', canStart: !pick };
+  return { ...base, kind: 'other', canStart: !pick && !spent };
 }

@@ -1,4 +1,4 @@
-// 模拟的 Spotify：演示模式（网址加 ?demo）和测试用。
+// 模拟的播放器：演示模式（网址加 ?demo）和测试用。
 // 队列规则照 Spotify 的来：手动加进队列的排在当前这首之后、播放列表剩余部分之前，先进先出。
 
 import { rowItem } from './engine.js';
@@ -46,8 +46,9 @@ function track(id, name, artist, seconds, img) {
   };
 }
 
-export function demoCatalog() {
-  const songs = SONGS.map(([name, emoji, color, sec], i) => track(`demo-song-${i}`, name, '儿歌', sec, art(emoji, color)));
+// stretch：把歌拉长几倍。演示里用 2，这样"快唱完才能点下一首"看得出来；测试用原长，跑得快。
+export function demoCatalog(stretch = 1) {
+  const songs = SONGS.map(([name, emoji, color, sec], i) => track(`demo-song-${i}`, name, '儿歌', sec * stretch, art(emoji, color)));
   const poems = POEMS.map(([name, poet, sec], i) => track(`demo-poem-${i}`, name, poet, sec, art('📜', '#E8DCC2')));
   return { songs, poems };
 }

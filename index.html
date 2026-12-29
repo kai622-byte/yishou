@@ -5,9 +5,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' https: data:; connect-src https://api.spotify.com https://accounts.spotify.com; base-uri 'none'; form-action 'none'"
+      content="default-src 'self'; script-src 'self' https://js-cdn.music.apple.com; style-src 'self'; img-src 'self' https: data: blob:; media-src 'self' blob: https://*.apple.com https://*.mzstatic.com https://*.applemusic.com https://*.cdn-apple.com; connect-src blob: https://api.spotify.com https://accounts.spotify.com https://*.apple.com https://*.mzstatic.com https://*.applemusic.com https://*.cdn-apple.com; worker-src 'self' blob:; child-src 'self' blob:; base-uri 'none'; form-action https://*.apple.com"
     />
-    <meta name="referrer" content="no-referrer" />
+    <meta name="referrer" content="strict-origin-when-cross-origin" />
     <meta name="robots" content="noindex, nofollow" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />

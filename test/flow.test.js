@@ -25,7 +25,10 @@ function rngFrom(seed) {
   };
 }
 
-async function setup({ poems = true, seed = 1, here = null } = {}) {
+// 这个文件测的是"切不了歌"这条底线，所以把后来加的三个家长设置都关掉：
+// 整个歌单都摆出来（shelf 0）、随时可以点（pickWindow 0）、不限首数（sessionSongs 0）。
+// 那三个设置自己的测试在 rounds.test.js。
+async function setup({ poems = true, seed = 1, here = null, cfg = {} } = {}) {
   const clock = { t: 1_700_000_000_000 };
   const now = () => clock.t;
   const rng = rngFrom(seed);
@@ -45,6 +48,10 @@ async function setup({ poems = true, seed = 1, here = null } = {}) {
     songs: { id: 'songs', name: '宝宝的歌' },
     poems: poems ? { id: 'poems', name: '唐诗' } : null,
     poemsOn: poems,
+    shelf: 0,
+    pickWindow: 0,
+    sessionSongs: 0,
+    ...cfg,
   });
   await ctl.loadLibrary();
   return { clock, api, ctl, rng, storage, now };

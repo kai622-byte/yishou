@@ -4,3 +4,7 @@ node_modules/
 .env.*
 .compound-engineering/config.local.yaml
 .context/compound-engineering/
+
+# Apple 的私钥，绝对不要提交
+*.p8
+AuthKey_*

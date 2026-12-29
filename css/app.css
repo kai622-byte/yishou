@@ -218,6 +218,109 @@ a {
   border-color: var(--accent);
 }
 
+textarea.field {
+  display: block;
+  min-height: 104px;
+  resize: none;
+  word-break: break-all;
+}
+
+/* 对方服务器的原话（多半是英文代码）：小字列出来，方便照着念给懂的人听 */
+.detail {
+  word-break: break-word;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.steps code {
+  padding: 1px 5px;
+  border-radius: 6px;
+  background: #f4efe8;
+  font: 13px/1.4 ui-monospace, 'SF Mono', Menlo, monospace;
+  word-break: break-all;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+/* 选哪家音乐服务 */
+.choice {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 14px;
+  border: 1.5px solid var(--line);
+  border-radius: 16px;
+  background: #fff;
+  text-align: left;
+}
+
+.choice:active {
+  transform: scale(0.98);
+}
+
+.choice-txt {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.choice-txt strong {
+  font-size: 19px;
+}
+
+.choice-go {
+  font-size: 28px;
+  line-height: 1;
+  color: var(--muted);
+}
+
+/* 一排可选的格子：选中的那个浮起来 */
+.opt {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+
+.seg {
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 14px;
+  background: #f1ebe3;
+}
+
+.seg-btn {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 40px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  font-size: 15px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.seg-btn[aria-pressed='true'] {
+  background: #fff;
+  color: var(--accent);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.14);
+}
+
+.says {
+  margin: 0;
+  padding-left: 1.2em;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
 .btn {
   display: inline-flex;
   align-items: center;
@@ -311,7 +414,8 @@ a {
   min-height: 44px;
 }
 
-.setting + .setting {
+.setting + .setting,
+.card > p + .setting {
   border-top: 1px solid var(--line);
   padding-top: 12px;
 }
@@ -426,6 +530,23 @@ a {
   background: linear-gradient(180deg, #f1dfb6 0%, #faf1dc 46%);
 }
 
+/* 一轮听完：音乐盒睡觉了。只剩月亮，什么都点不动。 */
+.kid[data-kind='done'] {
+  grid-template-rows: minmax(0, 1fr);
+  background: linear-gradient(180deg, #cfc8ea 0%, #efeaf7 60%);
+}
+
+.kid[data-kind='done'] .now {
+  justify-content: center;
+  padding-bottom: 12vh;
+}
+
+.kid[data-kind='done'] .road,
+.kid[data-kind='done'] .next,
+.kid[data-kind='done'] .grid {
+  display: none;
+}
+
 .gear {
   position: absolute;
   top: calc(env(safe-area-inset-top) + 8px);
@@ -465,6 +586,19 @@ a {
   place-items: center;
   font-size: 64px;
   color: #cdbba3;
+}
+
+.cover-moon {
+  position: absolute;
+  inset: 0;
+  display: none;
+  place-items: center;
+  background: #332d52;
+  font-size: 88px;
+}
+
+.kid[data-kind='done'] .cover-moon {
+  display: grid;
 }
 
 .cover-img {
@@ -559,6 +693,39 @@ a {
   transform: translateY(-62%);
 }
 
+/* 小旗子：蜗牛爬到这里，就可以选下一首了 */
+.road-flag {
+  --g: 1;
+  position: absolute;
+  top: 50%;
+  left: calc(16px + (100% - 48px) * var(--g));
+  transform: translate(-22%, -96%);
+  font-size: 20px;
+  line-height: 1;
+}
+
+/* 一轮听几首：一首一个圆点，听到第几首亮到第几个 */
+.dots {
+  display: flex;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.dot {
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: rgba(42, 34, 56, 0.14);
+}
+
+.dot.on {
+  background: var(--accent);
+}
+
+.kid[data-kind='done'] .dot.on {
+  background: #6f64a8;
+}
+
 .kid[data-kind='poem'] .road-fill {
   background: linear-gradient(90deg, #e3c98e, #b98a34);
 }
@@ -636,6 +803,20 @@ a {
   opacity: 0.75;
 }
 
+/* 还没到可以选的时候 */
+.next[data-state='later'] .next-thumb {
+  background: #efe9e1;
+}
+
+/* 这一轮的最后一首 */
+.next[data-state='last'] {
+  background: #ece8f6;
+}
+
+.next[data-state='last'] .next-thumb {
+  background: #dcd6ee;
+}
+
 .next[data-state='wait'] .next-thumb {
   background: #efe9e1;
   color: var(--muted);
@@ -674,6 +855,37 @@ a {
   -webkit-overflow-scrolling: touch;
   margin: 0 -16px;
   padding: 4px 16px calc(env(safe-area-inset-bottom) + 24px);
+}
+
+/* 摆得少（6 首以内）：一屏摆完，不滚动，每首歌的位置固定。
+   格子多大，由这块区域的宽和高一起定（容器查询单位）；不支持的旧浏览器按宽度排，放不下可以滚。 */
+.grid.fit {
+  --cols: 2;
+  --rows: 2;
+  grid-template-columns: repeat(var(--cols), minmax(0, 1fr));
+}
+
+.grid.fit[data-cols='3'] {
+  --cols: 3;
+}
+
+.grid.fit[data-rows='1'] {
+  --rows: 1;
+}
+
+@supports (container-type: size) {
+  .grid.fit {
+    container-type: size;
+    overflow: hidden;
+    grid-template-columns: repeat(var(--cols), auto);
+    justify-content: center;
+    align-content: center;
+  }
+
+  /* 一格的高 = 封面（正方形）+ 歌名那一行，所以按高度算的时候先留出 30px */
+  .grid.fit .tile {
+    width: min(260px, (100cqw - (var(--cols) - 1) * 12px) / var(--cols), (100cqh - (var(--rows) - 1) * 14px) / var(--rows) - 30px);
+  }
 }
 
 .tile {
@@ -778,7 +990,7 @@ a {
   box-shadow: var(--shadow);
 }
 
-/* 演示接的是假的 Spotify，不出声；贴在封面上说清楚 */
+/* 演示接的是假的播放器，不出声；贴在封面上说清楚 */
 .demo-tag {
   position: absolute;
   left: 50%;
@@ -897,6 +1109,12 @@ a {
   }
   .now-name {
     font-size: 20px;
+    margin-top: 8px;
+  }
+}
+
+@media (max-height: 640px) {
+  .dots {
     margin-top: 8px;
   }
 }
